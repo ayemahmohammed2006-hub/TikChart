@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TikChat</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;font-family:Arial,sans-serif}
+  body{background:#000;color:#fff;display:flex;height:100dvh;overflow:hidden}
+  #topbar{position:fixed;top:0;left:0;right:0;z-index:40;display:flex;justify-content:space-between;align-items:center;padding:12px 15px;background:linear-gradient(#000c,transparent)}
+  #topbar b{font-size:20px}
+  .top-actions{display:flex;gap:8px}
+  .top-actions button{background:#00a884;color:#fff;border:none;padding:9px 15px;border-radius:20px;font-weight:bold;cursor:pointer;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #feed{flex:1;overflow-y:scroll;scroll-snap-type:y mandatory;scrollbar-width:none;position:relative}
+  #feed::-webkit-scrollbar{display:none}
+  .video-box{height:100dvh;scroll-snap-align:start;position:relative;background:#111}
+  video{width:100%;height:100%;object-fit:cover}
+  .info{position:absolute;left:15px;bottom:85px;text-shadow:0 1px 5px #000;max-width:75%}
+  .actions{position:absolute;right:15px;bottom:100px;display:flex;flex-direction:column;gap:18px;text-align:center}
+  .actions button{width:52px;height:52px;border-radius:50%;border:none;font-size:24px;cursor:pointer;background:rgba(255,255,255,.92)}
+  #upload-btn{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:20;background:#fe2c55;color:#fff;border:none;padding:13px 24px;border-radius:30px;font-weight:bold;font-size:16px;cursor:pointer}
+  #chat{width:360px;background:#0b141a;display:flex;flex-direction:column;border-left:1px solid #222;z-index:50}
+  #chat-header{background:#202c33;padding:14px 16px;font-weight:bold;display:flex;justify-content:space-between;align-items:center;gap:10px}
+  #login-btn{background:#00a884;color:#fff;border:none;padding:8px 14px;border-radius:20px;cursor:pointer;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #messages{flex:1;overflow-y:auto;padding:15px}
+  .msg{max-width:78%;padding:9px 12px;border-radius:10px;margin-bottom:10px;line-height:1.4;word-wrap:break-word}
+  .msg small{opacity:.7;font-size:11px}
+  .received{background:#202c33}
+  .sent{background:#005c4b;margin-left:auto}
+  #chat-form{display:flex;gap:8px;padding:12px;background:#202c33}
+  #message-input{flex:1;border:none;border-radius:25px;padding:12px 15px;outline:none;min-width:0}
+  #send-btn{border:none;border-radius:50%;width:46px;height:46px;background:#00a884;color:#fff;font-size:18px;cursor:pointer}
+  @media(max-width:700px){
+    #chat{display:none;width:100%}
+    #chat.open{display:flex;position:fixed;inset:0}
+  }
+</style>
+</head>
+<body>
+
+<div id="topbar">
+  <b>TikChat</b>
+  <div class="top-actions">
+    <button onclick="toggleChat()">💬 Chat</button>
+    <button id="top-login-btn" onclick="login()">Login</button>
+  </div>
+</div>
+
+<div id="feed"></div>
+<button id="upload-btn">＋ Upload Video</button>
+<input type="file" id="video-file" accept="video/*" hidden>
+
+<div id="chat">
+  <div id="chat-header">
+    <span>
+      <button onclick="toggleChat()" style="background:none;border:none;color:#fff;font-size:18px;cursor:pointer">←</button>
+      TikChat
+    </span>
+    <button id="login-btn" onclick="login()">Login</button>
+  </div>
+  <div id="messages">
+    <div class="msg received">Login, then send a message.</div>
+  </div>
+  <form id="chat-form">
+    <input id="message-input" placeholder="Type a message" autocomplete="off">
+    <button id="send-btn" type="submit">➤</button>
+  </form>
+</div>
+
+<script>
+  window.toggleChat = () => document.getElementById("chat").classList.toggle("open");
+</script>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged }
+from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, collection, addDoc, query, orderBy, onSnapshot, serverTimestamp, doc, updateDoc, increment }
+from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getStorage, ref, uploadBytes, getDownloadURL }
+from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDVL2IQiSePAzj-84sx3M22InZmjngx97E",
+  authDomain: "tikchart1.firebaseapp.com",
+  projectId: "tikchart1",
+  storageBucket: "tikchart1.firebasestorage.app",
+  messagingSenderId: "540254389782",
+  appId: "1:540254389782:web:19fd59d43b8bcad9619737",
+  measurementId: "G-NHPLS5S5QS"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const storage = getStorage(app);
+let currentUser = null;
+let messagesLoaded = false;
+
+const sampleVideos = [
+  {id:null,user:"@football_gh",caption:"Best goal of the week",src:"https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",likes:0},
+  {id:null,user:"@comedy_kumasi",caption:"Watch till the end",src:"https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",likes:0},
+  {id:null,user:"@dance_gh",caption:"New dance challenge",src:"https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",likes:0}
+];
+
+function createVideo(v) {
+  const section = document.createElement("section");
+  section.className = "video-box";
+  const video = document.createElement("video");
+  video.src = v.src;
+  video.loop = true;
+  video.playsInline = true;
+  video.muted = true;
+  video.onclick = () => {
+    video.muted = false;
+    video.paused ? video.play() : video.pause();
+  };
+  const info = document.createElement("div");
+  info.className = "info";
+  const user = document.createElement("h3");
+  user.textContent = v.user;
+  const caption = document.createElement("p");
+  caption.textContent = v.caption;
+  info.append(user, caption);
+
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  actions.innerHTML = `
+    <div><button class="like-btn">❤️</button><p>${v.likes || 0}</p></div>
+    <div><button class="chat-btn">💬</button><p>Chat</p></div>
+    <div><button class="share-btn">↗️</button><p>Share</p></div>`;
+
+  actions.querySelector(".like-btn").onclick = async e => {
+    const count = e.currentTarget.parentElement.querySelector("p");
+    count.textContent = Number(count.textContent) + 1;
+    if (v.id) {
+      try { await updateDoc(doc(db, "videos", v.id), { likes: increment(1) }); } catch {}
+    }
+  };
+  actions.querySelector(".chat-btn").onclick = () => toggleChat();
+  actions.querySelector(".share-btn").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      alert("Link copied");
+    } catch { alert(location.href); }
+  };
+  section.append(video, info, actions);
+  return section;
+}
+
+function showSamples() {
+  const feed = document.getElementById("feed");
+  feed.innerHTML = "";
+  sampleVideos.forEach(v => feed.appendChild(createVideo(v)));
+}
+showSamples();
+
+function loadVideos() {
+  const q = query(collection(db, "videos"), orderBy("createdAt", "desc"));
+  onSnapshot(q, snapshot => {
+    if (snapshot.empty) return showSamples();
+    const feed = document.getElementById("feed");
+    feed.innerHTML = "";
+    snapshot.forEach(docSnap => {
+      feed.appendChild(createVideo({ id: docSnap.id, ...docSnap.data() }));
+    });
+  }, showSamples);
+}
+loadVideos();
+
+window.login = async () => {
+  if (currentUser) return alert("You are logged in as " + currentUser.email);
+  const email = prompt("Enter your email:");
+  if (!email) return;
+  const password = prompt("Enter your password (6 or more characters):");
+  if (!password) return;
+  try {
+    await signInWithEmailAndPassword(auth, email.trim(), password);
+    alert("Logged in successfully");
+  } catch {
+    try {
+      await createUserWithEmailAndPassword(auth, email.trim(), password);
+      alert("Account created successfully");
+    } catch (error) {
+      alert(error.message);
+    }
+  }
+};
+
+onAuthStateChanged(auth, user => {
+  currentUser = user;
+  const label = user ? user.email : "Login";
+  document.getElementById("login-btn").textContent = label;
+  document.getElementById("top-login-btn").textContent = label;
+  if (user && !messagesLoaded) {
+    messagesLoaded = true;
+    loadMessages();
+  }
+});
+
+const fileInput = document.getElementById("video-file");
+document.getElementById("upload-btn").onclick = () => {
+  if (!currentUser) return alert("Please log in first");
+  fileInput.click();
+};
+
+fileInput.onchange = async () => {
+  const file = fileInput.files[0];
+  if (!file) return;
+  const caption = prompt("Write a caption for your video:") || "My video";
+  const btn = document.getElementById("upload-btn");
+  btn.textContent = "Uploading...";
+  btn.disabled = true;
+  try {
+    const path = `videos/${currentUser.uid}/${Date.now()}_${file.name}`;
+    const storageRef = ref(storage, path);
+    await uploadBytes(storageRef, file);
+    const url = await getDownloadURL(storageRef);
+    await addDoc(collection(db, "videos"), {
+      user: "@" + currentUser.email.split("@")[0],
+      caption: caption,
+      src: url,
+      likes: 0,
+      owner: currentUser.email,
+      createdAt: serverTimestamp()
+    });
+    alert("Video uploaded successfully");
+  } catch (error) {
+    alert(error.message);
+  }
+  btn.textContent = "＋ Upload Video";
+  btn.disabled = false;
+  fileInput.value = "";
+};
+
+document.getElementById("chat-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  if (!currentUser) return alert("Please log in first");
+  const input = document.getElementById("message-input");
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  try {
+    await addDoc(collection(db, "messages"), {
+      text: text,
+      email: currentUser.email,
+      createdAt: serverTimestamp()
+    });
+  } catch (error) {
+    alert(error.message);
+  }
+});
+
+function loadMessages() {
+  const q = query(collection(db, "messages"), orderBy("createdAt"));
+  onSnapshot(q, snapshot => {
+    const box = document.getElementById("messages");
+    box.innerHTML = "";
+    snapshot.forEach(docSnap => {
+      const m = docSnap.data();
+      const div = document.createElement("div");
+      div.className = "msg " + (m.email === currentUser.email ? "sent" : "received");
+      const name = document.createElement("small");
+      name.textContent = m.email;
+      const text = document.createElement("div");
+      text.textContent = m.text;
+      div.append(name, text);
+      box.appendChild(div);
+    });
+    box.scrollTop = box.scrollHeight;
+  }, error => alert(error.message));
+}
+</script>
+</body>
+</html>
