@@ -212,10 +212,13 @@ fileInput.onchange = async () => {
   btn.textContent = "Uploading...";
   btn.disabled = true;
   try {
-    const path = `videos/${currentUser.uid}/${Date.now()}_${file.name}`;
-    const storageRef = ref(storage, path);
-    await uploadBytes(storageRef, file);
-    const url = await getDownloadURL(storageRef);
+    const form = new FormData();
+form.append("file", file);
+form.append("upload_preset", "TikChart");
+const res = await fetch("https://api.cloudinary.com/v1_1/kccnf5ab/video/upload", {method:"POST", body:form});
+const data = await res.json();
+if(!data.secure_url) throw new Error(data.error?.message || "Upload failed");
+const url = data.secure_url;
     await addDoc(collection(db, "videos"), {
       user: "@" + currentUser.email.split("@")[0],
       caption: caption,
